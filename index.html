@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Smart Cycle Tracker</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        /* Estilos optimizados para móvil */
+        body { touch-action: manipulation; background-color: #f0f2f5; font-family: sans-serif; }
+        
+        /* Cronómetro gigante */
+        .timer-display { 
+            font-size: 5rem; 
+            font-weight: 700; 
+            font-family: 'Courier New', monospace; 
+            color: #333;
+        }
+        
+        /* Botones grandes para dedos */
+        .btn-xl { 
+            padding: 25px; 
+            font-size: 1.5rem; 
+            font-weight: bold; 
+            border-radius: 20px; 
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+
+        /* Tarjeta del Timer con feedback visual */
+        .timer-card {
+            border-radius: 20px;
+            transition: all 0.3s ease;
+            background: white;
+        }
+        .bg-normal { border: 5px solid #28a745; background-color: #e8f5e9; } /* Verde suave */
+        .bg-alert { border: 5px solid #dc3545; background-color: #f8d7da; animation: pulse 1s infinite; } /* Rojo suave */
+
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.02); }
+            100% { transform: scale(1); }
+        }
+
+        /* Ocultar secciones no activas */
+        #production-screen, #report-screen { display: none; }
+        
+        /* Pantalla de carga */
+        .loading-overlay { 
+            display: none; position: fixed; top:0; left:0; width:100%; height:100%; 
+            background:rgba(255,255,255,0.9); z-index:9999; 
+            display: flex; flex-direction: column; justify-content: center; align-items: center; 
+        }
+        /* Ocultar loader inicialmente con CSS inline en el elemento, controlado por JS */
+    </style>
+</head>
+<body>
+
+    <div id="loader" class="loading-overlay" style="display:none;">
+        <div class="spinner-border text-primary" style="width: 3rem; height: 3rem;" role="status"></div>
+        <h4 class="mt-3 text-primary">Sincronizando datos...</h4>
+    </div>
+
+    <div id="setup-screen" class="container py-4">
+        <h2 class="text-center mb-4 fw-bold text-primary">Configuración de Toma</h2>
+        
+        <div class="card p-4 shadow-sm border-0 rounded-4">
+            <div class="mb-4">
+                <label class="form-label fw-bold">1. Línea / Máquina</label>
+                <input type="text" id="lineName" class="form-control form-control-lg bg-light" placeholder="Ej. Línea 4 - Ensamble">
+            </div>
+
+            <hr>
+
+            <div class="mb-3">
+                <label class="form-label fw-bold text-success">2. Calculadora de Objetivo</label>
+                <p class="text-muted small mb-2">Si no conoces los segundos por pieza, ingresa la demanda por hora:</p>
+                <div class="input-group input-group-lg">
+                    <input type="number" id="demandInput" class="form-control" placeholder="Ej. 60 pzas/hora">
+                    <button class="btn btn-outline-success" type="button" onclick="calculateTarget()">
+                        🧮 Calcular
+                    </button>
+                </div>
+            </div>
+
+            <div class="mb-4">
+                <label class="form-label fw-bold">Tiempo Ciclo Objetivo (Segundos)</label>
+                <input type="number" id="standardTime" class="form-control form-control-lg border-primary" placeholder="0.00">
+                <div class="form-text text-primary">Este es el tiempo límite antes de pedir comentario.</div>
+            </div>
+
+            <button onclick="startApp()" class="btn btn-primary btn-xl w-100 mt-2">
+                ⏱️ COMENZAR
+            </button>
+        </div>
+        <div class="text-center mt-3 text-muted small">v3.0 - AutoSync Habilitado</div>
+    </div>
+
+    <div id="production-screen" class="container-fluid py-2 h-100 d-flex flex-column">
+        <div class="d-flex justify-content-between align-items-center mb-3 px-2">
+            <span class="badge bg-dark fs-6" id="displayLineName">Línea</span>
+            <span class="badge bg-primary fs-6">Meta: <span id="displayStd">0</span>s</span>
+        </div>
+
+        <div id="timerCard" class="card shadow mb-3 text-center py-5 timer-card bg-normal flex-grow-1 justify-content-center">
+            <div class="text-uppercase fw-bold text-secondary small tracking-wide">Tiempo Actual</div>
+            <div id="timerDisplay" class="timer-display">00.00</div>
+        </div>
+
+        <div class="mb-3">
+            <button id="btnAction" onclick="cycleTrigger()" class="btn btn-success btn-xl w-100">
+                ▶️ INICIAR
+            </button>
+        </div>
+
+        <div class="card p-3 mb-3 bg-light border-0 shadow-sm">
+            <div class="d-flex justify-content-between align-items-center">
+                <span class="text-muted">Último ciclo:</span>
+                <span class="fw-bold fs-4" id="lastCycleTime">--</span>
+                <span id="lastCycleStatus">--</span>
+            </div>
+            <div class="text-danger small mt-1 fst-italic" id="lastComment"></div>
+        </div>
+
+        <button onclick="finishSession()" class="btn btn-secondary w-100 py-3 rounded-pill">
+            Terminar y Reportar
+        </button>
+    </div>
+
+    <div id="report-screen" class="container py-4">
+        <div class="text-center mb-4">
+            <h2 class="fw-bold">Resumen de Producción</h2>
+            <p class="text-muted" id="reportDate"></p>
+        </div>
+
+        <div class="row text-center mb-4">
+            <div class="col-6">
+                <div class="card p-3 border-0 shadow-sm bg-white">
+                    <div class="display-6 fw-bold text-primary" id="totalCycles">0</div>
+                    <small class="text-muted">Total Ciclos</small>
+                </div>
+            </div>
+            <div class="col-6">
+                <div class="card p-3 border-0 shadow-sm bg-white">
+                    <div class="display-6 fw-bold text-dark" id="avgTime">0</div>
+                    <small class="text-muted">Promedio (s)</small>
+                </div>
+            </div>
+        </div>
+        
+        <div class="card mb-4 shadow-sm">
+            <div class="card-header bg-white fw-bold">Detalle de Ciclos</div>
+            <div class="table-responsive" style="max-height: 300px;">
+                <table class="table table-striped table-hover text-center align-middle mb-0">
+                    <thead class="table-light sticky-top">
+                        <tr><th>#</th><th>Tiempo</th><th>Var.</th><th>Nota</th></tr>
+                    </thead>
+                    <tbody id="reportTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="d-grid gap-3">
+            <button onclick="sendToGoogleSheets()" id="btnSync" class="btn btn-primary btn-lg shadow">
+                ☁️ Guardar en Google Sheets
+            </button>
+            
+            <button onclick="downloadCSV()" class="btn btn-outline-success">
+                📄 Descargar CSV (Respaldo)
+            </button>
+            
+            <button onclick="location.reload()" class="btn btn-link text-danger text-decoration-none mt-2">
+                Iniciar Nueva Toma
+            </button>
+        </div>
+    </div>
+
+    <div class="modal fade" id="commentModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header bg-danger text-white">
+                    <h5 class="modal-title">⚠️ Tiempo Excedido</h5>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="text-center mb-3">
+                        <span class="display-4 fw-bold text-danger" id="modalCycleTime">0.00</span>
+                        <span class="text-muted"> seg</span>
+                        <div class="small text-muted mt-1">Meta: <span id="modalStdTime"></span>s</div>
+                    </div>
+                    
+                    <label class="form-label fw-bold">¿Cuál fue la causa?</label>
+                    <select class="form-select form-select-lg mb-3" id="commentSelect" onchange="checkCustomComment()">
+                        <option value="Microparo Maquina">Microparo Máquina</option>
+                        <option value="Fatiga Operador">Fatiga Operador</option>
+                        <option value="Espera Material">Espera de Material</option>
+                        <option value="Problema Calidad">Defecto / Calidad</option>
+                        <option value="Ajuste Herramienta">Ajuste Herramienta</option>
+                        <option value="Otro">Otro (Escribir)...</option>
+                    </select>
+                    
+                    <input type="text" id="customComment" class="form-control form-control-lg" placeholder="Escribe la causa..." style="display:none;">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-danger w-100 btn-lg" onclick="saveComment()">Guardar Motivo</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        // --- CONFIGURACIÓN AUTOMÁTICA ---
+        // Tu URL de Google Apps Script proporcionada:
+        const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbymeXTWqoLyMHsT8DWX7QZoaNe8qiYWIyAsYVO2w_DQK8n7V5orHCJPL7u9qpUtkHhh9w/exec";
+
+        // Variables de Estado
+        let config = { line: '', stdTime: 0 };
+        let state = { 
+            isRunning: false, 
+            startTime: 0, 
+            interval: null, 
+            cycleCount: 0,
+            tempCycleData: null 
+        };
+        let records = [];
+
+        // 1. FUNCIONES DE CALCULADORA
+        function calculateTarget() {
+            const demand = parseFloat(document.getElementById('demandInput').value);
+            if (!demand || demand <= 0) {
+                alert("Por favor ingresa una cantidad de piezas por hora válida.");
+                return;
+            }
+            
+            // Fórmula: 3600 segundos (1 hora) / Demanda
+            const taktTime = (3600 / demand).toFixed(2);
+            
+            // Llenar el campo automáticamente y resaltar
+            const stdInput = document.getElementById('standardTime');
+            stdInput.value = taktTime;
+            stdInput.classList.add('bg-warning'); // Efecto visual flash
+            setTimeout(() => stdInput.classList.remove('bg-warning'), 500);
+        }
+
+        // 2. INICIO DE APP
+        function startApp() {
+            const line = document.getElementById('lineName').value.trim();
+            const std = parseFloat(document.getElementById('standardTime').value);
+
+            if (!line) return alert("¡Falta el nombre de la línea!");
+            if (!std || std <= 0) return alert("¡Falta el tiempo ciclo objetivo!");
+
+            config.line = line;
+            config.stdTime = std;
+
+            // Actualizar interfaz
+            document.getElementById('displayLineName').innerText = config.line;
+            document.getElementById('displayStd').innerText = config.stdTime;
+            
+            // Cambiar pantalla
+            document.getElementById('setup-screen').style.display = 'none';
+            document.getElementById('production-screen').classList.remove('d-none'); // Bootstrap fix
+            document.getElementById('production-screen').style.display = 'flex';
+        }
+
+        // 3. LÓGICA DEL CRONÓMETRO
+        function updateDisplay() {
+            const now = Date.now();
+            const diff = (now - state.startTime) / 1000;
+            document.getElementById('timerDisplay').innerText = diff.toFixed(2);
+
+            // Cambio de color en tiempo real si excede el estándar
+            const card = document.getElementById('timerCard');
+            if(diff > config.stdTime) {
+                if(card.classList.contains('bg-normal')) {
+                    card.classList.remove('bg-normal');
+                    card.classList.add('bg-alert');
+                }
+            }
+        }
+
+        function cycleTrigger() {
+            const btn = document.getElementById('btnAction');
+            
+            if (!state.isRunning) {
+                // PRIMER CLICK: INICIAR
+                state.isRunning = true;
+                state.startTime = Date.now();
+                state.interval = setInterval(updateDisplay, 30); // Refresco rápido
+                
+                btn.innerHTML = "⏱️ REGISTRAR VUELTA";
+                btn.classList.remove('btn-success');
+                btn.classList.add('btn-warning');
+                btn.classList.add('text-dark');
+                
+            } else {
+                // SIGUIENTES CLICKS: VUELTA
+                const endTime = Date.now();
+                const duration = (endTime - state.startTime) / 1000;
+                
+                // Reinicio inmediato del timer para el siguiente ciclo
+                state.startTime = Date.now();
+                document.getElementById('timerCard').className = 'card shadow mb-3 text-center py-5 timer-card bg-normal flex-grow-1 justify-content-center';
+                document.getElementById('timerDisplay').innerText = "0.00";
+
+                // Procesar el ciclo anterior
+                processCycle(duration);
+            }
+        }
+
+        function processCycle(duration) {
+            state.cycleCount++;
+            const variance = (duration - config.stdTime).toFixed(2);
+            const isLate = duration > config.stdTime;
+
+            const cycleData = {
+                id: state.cycleCount,
+                line: config.line,
+                timestamp: new Date().toLocaleTimeString(),
+                duration: duration.toFixed(2),
+                std: config.stdTime,
+                variance: variance,
+                comment: ''
+            };
+
+            if (isLate) {
+                // TIEMPO EXCEDIDO: Pedir comentario
+                state.tempCycleData = cycleData;
+                showCommentModal(duration);
+            } else {
+                // TIEMPO OK: Guardar directo
+                saveRecord(cycleData);
+            }
+        }
+
+        // 4. GESTIÓN DE COMENTARIOS
+        function showCommentModal(duration) {
+            document.getElementById('modalCycleTime').innerText = duration.toFixed(2);
+            document.getElementById('modalStdTime').innerText = config.stdTime;
+            
+            // Resetear campos
+            document.getElementById('commentSelect').selectedIndex = 0;
+            document.getElementById('customComment').value = '';
+            document.getElementById('customComment').style.display = 'none';
+
+            const modal = new bootstrap.Modal(document.getElementById('commentModal'));
+            modal.show();
+        }
+
+        function checkCustomComment() {
+            const val = document.getElementById('commentSelect').value;
+            document.getElementById('customComment').style.display = (val === 'Otro') ? 'block' : 'none';
+        }
+
+        function saveComment() {
+            let comment = document.getElementById('commentSelect').value;
+            if (comment === 'Otro') {
+                comment = document.getElementById('customComment').value || 'Causa no especificada';
+            }
+            
+            state.tempCycleData.comment = comment;
+            saveRecord(state.tempCycleData);
+            
+            // Cerrar modal
+            const modalEl = document.getElementById('commentModal');
+            const modal = bootstrap.Modal.getInstance(modalEl);
+            modal.hide();
+        }
+
+        function saveRecord(data) {
+            records.push(data);
+            
+            // Feedback UI pequeño
+            const statusEl = document.getElementById('lastCycleStatus');
+            document.getElementById('lastCycleTime').innerText = data.duration + "s";
+            document.getElementById('lastComment').innerText = data.comment;
+
+            if (parseFloat(data.duration) > config.stdTime) {
+                statusEl.innerHTML = '<span class="badge bg-danger">Lento</span>';
+            } else {
+                statusEl.innerHTML = '<span class="badge bg-success">OK</span>';
+            }
+        }
+
+        // 5. REPORTE Y SINCRONIZACIÓN AUTOMÁTICA
+        function finishSession() {
+            if(state.interval) clearInterval(state.interval);
+            
+            document.getElementById('production-screen').style.display = 'none';
+            document.getElementById('report-screen').style.display = 'block';
+            
+            document.getElementById('reportDate').innerText = new Date().toLocaleString();
+            renderTable();
+        }
+
+        function renderTable() {
+            const tbody = document.getElementById('reportTableBody');
+            let totalTime = 0;
+            tbody.innerHTML = '';
+
+            records.forEach(r => {
+                totalTime += parseFloat(r.duration);
+                const tr = document.createElement('tr');
+                const isSlow = parseFloat(r.duration) > config.stdTime;
+                
+                tr.innerHTML = `
+                    <td>${r.id}</td>
+                    <td class="fw-bold ${isSlow ? 'text-danger' : 'text-success'}">${r.duration}</td>
+                    <td>${r.variance}</td>
+                    <td class="small text-muted text-start">${r.comment}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            document.getElementById('totalCycles').innerText = records.length;
+            const avg = records.length ? (totalTime / records.length).toFixed(2) : 0;
+            document.getElementById('avgTime').innerText = avg;
+        }
+
+        // --- ENVIAR A TU GOOGLE SHEET ---
+        function sendToGoogleSheets() {
+            if (records.length === 0) return alert("No hay datos para enviar.");
+            
+            const btn = document.getElementById('btnSync');
+            const loader = document.getElementById('loader');
+            
+            // UI de carga
+            loader.style.display = 'flex';
+            btn.disabled = true;
+
+            // Enviar petición POST a tu URL proporcionada
+            fetch(GOOGLE_SCRIPT_URL, {
+                method: 'POST',
+                mode: 'no-cors', // Importante para evitar bloqueos simples de navegador
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(records)
+            })
+            .then(() => {
+                loader.style.display = 'none';
+                btn.innerHTML = "✅ ¡Guardado Exitosamente!";
+                btn.classList.remove('btn-primary');
+                btn.classList.add('btn-success');
+                alert("Datos enviados correctamente a tu Hoja de Google.");
+            })
+            .catch(error => {
+                loader.style.display = 'none';
+                btn.disabled = false;
+                console.error('Error:', error);
+                alert("Error de conexión. Intenta de nuevo o descarga el CSV.");
+            });
+        }
+
+        // Descarga Local (Respaldo)
+        function downloadCSV() {
+            let csv = "ID,Linea,Hora,Tiempo(s),Estandar(s),Variacion,Comentario\n";
+            records.forEach(r => {
+                csv += `${r.id},${r.line},${r.timestamp},${r.duration},${r.std},${r.variance},"${r.comment}"\n`;
+            });
+            
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = `Reporte_${config.line}_${Date.now()}.csv`;
+            link.click();
+        }
+    </script>
+</body>
+</html>
